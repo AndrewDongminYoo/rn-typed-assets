@@ -70,6 +70,8 @@
   "overrides": {
     "brace-expansion@2": "^2.1.7",
     "browserslist": "^4.29.5",
+    "glob@10": "^14.0.6",
+    "glob@13": "^14.0.6",
     "micromark-extension-math": {
       "katex": "0.18.4"
     }
