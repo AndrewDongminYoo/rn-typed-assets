@@ -32,6 +32,7 @@ Commands:
 
 Common options (all commands):
   --case <camel|snake>          Casing for generated asset keys (default: camel)
+  --help, -h                   Show usage and exit
   --on-collision <error|first>  Key collision policy (default: error)
   --output <text|json>          Output format; json prints one machine-readable
                                 envelope to stdout (default: text)
@@ -55,6 +56,12 @@ const parseConfigArg = (argv) => parseFlagValue(argv, '--config');
 
 const hasFlag = (argv, flag) => argv.includes(flag);
 
+const COMMAND_FLAGS = {
+  audit: '--fix',
+  generate: '--inplace',
+  organize: null,
+};
+
 const VALUE_FLAGS = new Set([
   '--types',
   '--root',
@@ -64,23 +71,38 @@ const VALUE_FLAGS = new Set([
   '--output',
 ]);
 
-// Collect positional arguments, skipping flags and the values consumed by
-// value-taking flags in their space-separated form (e.g. `--output json`).
-const parsePositionals = (argv) => {
+const validateOptions = (command, argv) => {
   const positionals = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
 
-    if (arg.startsWith('-')) {
-      if (!arg.includes('=') && VALUE_FLAGS.has(arg)) {
-        i += 1;
-      }
-
+    if (!arg.startsWith('-')) {
+      positionals.push(arg);
       continue;
     }
 
-    positionals.push(arg);
+    const [flag] = arg.split('=', 1);
+
+    if (VALUE_FLAGS.has(flag)) {
+      if (arg === flag) {
+        const value = argv[i + 1];
+
+        if (!value || value.startsWith('-')) {
+          throw new Error(`Missing value for ${flag}`);
+        }
+
+        i += 1;
+      }
+    } else if (arg !== COMMAND_FLAGS[command]) {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+
+  const expectedCount = command === 'organize' ? 1 : 0;
+
+  if (positionals.length > expectedCount) {
+    throw new Error(`Unexpected argument: ${positionals[expectedCount]}`);
   }
 
   return positionals;
@@ -308,9 +330,8 @@ const runAudit = (argv, projectRoot, config, output) => {
   }
 };
 
-const runOrganize = (argv, projectRoot, config, output) => {
+const runOrganize = (argv, assetsDir, projectRoot, config, output) => {
   const types = parseTypesArg(parseFlagValue(argv, '--types'), config);
-  const assetsDir = parsePositionals(argv)[0];
 
   if (!assetsDir) {
     throw new Error('The organize command requires an assets directory.');
@@ -438,12 +459,16 @@ const runOrganize = (argv, projectRoot, config, output) => {
   });
 };
 
-const KNOWN_COMMANDS = new Set(['generate', 'audit', 'organize']);
-
 const main = () => {
   const [, , command, ...rest] = process.argv;
+  const knownCommand = Object.hasOwn(COMMAND_FLAGS, command);
 
-  if (!command || command === '--help' || command === '-h') {
+  if (
+    !command ||
+    command === '--help' ||
+    command === '-h' ||
+    (knownCommand && (hasFlag(rest, '--help') || hasFlag(rest, '-h')))
+  ) {
     console.log(USAGE);
     process.exit(0);
   }
@@ -457,7 +482,7 @@ const main = () => {
     process.exit(1);
   }
 
-  if (!KNOWN_COMMANDS.has(command)) {
+  if (!knownCommand) {
     emitFailure({ output, command, message: `Unknown command: ${command}` });
 
     if (output === 'text') {
@@ -468,6 +493,7 @@ const main = () => {
   }
 
   try {
+    const [assetsDir] = validateOptions(command, rest);
     const rootArg = parseRootArg(rest);
     const projectRoot = path.resolve(rootArg);
 
@@ -497,7 +523,7 @@ const main = () => {
       return;
     }
 
-    runOrganize(rest, projectRoot, config, output);
+    runOrganize(rest, assetsDir, projectRoot, config, output);
   } catch (error) {
     emitFailure({ output, command, message: error.message });
     process.exit(1);
