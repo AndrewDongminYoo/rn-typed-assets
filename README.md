@@ -164,10 +164,14 @@ These flags work with every command (`generate`, `audit`, `organize`):
 | `--config <path>`               | Path to config file                                                                                                     | `./rn-typed-assets.config.js` |
 
 CLI flags override the equivalent `keyCase` / `onCollision` settings in your config file.
+Pass `--help` or `-h` after any command to print usage and exit before loading project configuration.
+Every command rejects unsupported options, including `--dry-run`, before loading configuration or changing files.
 
 #### JSON output (for AI agents and scripting)
 
-With `--output json`, every command emits exactly one JSON envelope to stdout and writes nothing else there. The process exit code still signals success (`0`) or failure (`1`), so callers can read either the stream or the code.
+With `--output json`, command results use exactly one JSON envelope on stdout.
+Help uses plain text.
+The process exit code signals success (`0`) or failure (`1`).
 
 ```json
 { "ok": true, "command": "generate", "data": { "...": "..." }, "error": null }

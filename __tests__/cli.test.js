@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('assert/strict');
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -25,7 +26,126 @@ const runCli = (projectRoot, args) =>
     encoding: 'utf8',
   });
 
+const snapshotFiles = (root, directory = '') =>
+  fs
+    .readdirSync(path.join(root, directory), { withFileTypes: true })
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .flatMap((entry) => {
+      const relativePath = path.join(directory, entry.name);
+
+      if (entry.isDirectory()) {
+        return snapshotFiles(root, relativePath);
+      }
+
+      return [
+        [
+          relativePath,
+          fs.readFileSync(path.join(root, relativePath), 'base64'),
+        ],
+      ];
+    });
+
 describe('cli', () => {
+  describe('command option safety', () => {
+    let project;
+
+    beforeEach(() => {
+      project = makeTempProject();
+      project.writeFile('src/assets/used.png', Buffer.from([0, 255]));
+      project.writeFile('src/assets/unused.png', Buffer.from([128, 0]));
+      project.writeFile(
+        'src/App.tsx',
+        "const used = require('./assets/used.png');\n",
+      );
+
+      const result = runCli(project.projectRoot, ['generate']);
+      assert.equal(result.status, 0, result.stderr);
+    });
+
+    afterEach(() => {
+      fs.rmSync(project.projectRoot, { recursive: true });
+    });
+
+    test.each([
+      ['audit', ['--fix', '--help']],
+      ['generate', ['--inplace', '-h']],
+      ['organize', ['src/assets', '--help']],
+    ])('%s %j prints help without modifying files', (command, args) => {
+      const { projectRoot } = project;
+      const before = snapshotFiles(projectRoot);
+      const result = runCli(projectRoot, [command, ...args]);
+
+      expect(snapshotFiles(projectRoot)).toEqual(before);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('Usage: rn-typed-assets');
+    });
+
+    test.each(['audit', 'generate', 'organize'])(
+      '%s --help exits before loading configuration',
+      (command) => {
+        const { projectRoot, writeFile } = project;
+        writeFile(
+          'rn-typed-assets.config.js',
+          'throw new Error("Config loaded");',
+        );
+        const before = snapshotFiles(projectRoot);
+        const result = runCli(projectRoot, [command, '--help']);
+
+        expect(snapshotFiles(projectRoot)).toEqual(before);
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain('Usage: rn-typed-assets');
+      },
+    );
+
+    test.each([
+      ['audit', ['--fix', '--dry-run'], '--dry-run'],
+      ['generate', ['--inplace', '--dry-run'], '--dry-run'],
+      ['organize', ['src/assets', '--dry-run'], '--dry-run'],
+      ['audit', ['--fix', '--unknown=value'], '--unknown'],
+      ['audit', ['--fix', '--types', '--dry-run'], '--types'],
+      ['generate', ['--fix'], '--fix'],
+      ['organize', ['src/assets', '--inplace'], '--inplace'],
+    ])(
+      '%s %j rejects invalid options without modifying files',
+      (command, args, option) => {
+        const { projectRoot } = project;
+        const before = snapshotFiles(projectRoot);
+        const result = runCli(projectRoot, [command, ...args, '--output=json']);
+
+        expect(snapshotFiles(projectRoot)).toEqual(before);
+        expect(result.status).toBe(1);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          ok: false,
+          command,
+          error: { message: expect.stringContaining(option) },
+        });
+      },
+    );
+
+    test('audit --fix removes the unused file and regenerates the registry', () => {
+      const { projectRoot } = project;
+      const result = runCli(projectRoot, ['audit', '--fix', '--output=json']);
+
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout).data.deletedFiles).toEqual([
+        'src/assets/unused.png',
+      ]);
+      expect(
+        fs.existsSync(path.join(projectRoot, 'src/assets/unused.png')),
+      ).toBe(false);
+      expect(
+        fs.readFileSync(path.join(projectRoot, 'src/assets/used.png')),
+      ).toEqual(Buffer.from([0, 255]));
+      const generatedModule = fs.readFileSync(
+        path.join(projectRoot, 'src/generated/assets.gen.ts'),
+        'utf8',
+      );
+      expect(generatedModule).toContain('used: require');
+      expect(generatedModule).not.toContain('unused: require');
+      expect(runCli(projectRoot, ['audit']).status).toBe(0);
+    });
+  });
+
   test('organize moves legacy plural folders into configured generate roots', () => {
     const { projectRoot, writeFile } = makeTempProject();
 
